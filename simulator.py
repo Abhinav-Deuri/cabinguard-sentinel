@@ -46,27 +46,20 @@ class Board:
 
     # --- same control logic as cabinguard.ino -------------------------
     def _control(self):
+        """Same logic as cabinguard_team.ino."""
         occ = self.dist < 12
-        if self.lock and self.locked_since is None:
-            self.locked_since = self.t
-        if not self.lock:
-            self.locked_since = None
-        alert = occ and self.lock and self.locked_since is not None and self.t - self.locked_since > 10
         fault = self.dht_fault
-        if not alert:
-            self.cooling = False
-            self.sil = False
-        elif not fault:
+        if not fault:
             if self.temp >= self.thr:
                 self.cooling = True
             elif self.temp < self.thr - 1:
                 self.cooling = False
-        vent = self.cooling or fault or self.mode == "VENT"
+        alarm = occ and (fault or self.cooling)
+        if not alarm:
+            self.sil = False
+        vent = alarm or self.mode == "VENT"
         self.fan, self.srv = (1, 90) if vent else (0, 0)
-        if self.sil or not alert:
-            self.buz = 0
-        else:
-            self.buz = 2 if (self.cooling or fault) else 1
+        self.buz = 2 if (alarm and not self.sil) else 0
         return occ
 
     def step(self):

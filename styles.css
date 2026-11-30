@@ -34,7 +34,7 @@ section[data-testid="stSidebar"]{background:var(--side);border-right:1px solid v
 .rc-u{font:500 15px 'Inter';color:var(--mut);margin-left:6px}
 @keyframes roll{from{transform:translateY(calc(var(--from)*-1em))}to{transform:translateY(calc(var(--to)*-1em))}}
 @keyframes roll2{from{transform:translateY(calc(var(--from)*-1em))}to{transform:translateY(calc(var(--to)*-1em))}}
-.roll-a,.roll-b{animation-duration:.7s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both}
+.roll-a,.roll-b{animation-duration:.35s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both}
 .roll-a{animation-name:roll}.roll-b{animation-name:roll2}
 .meter{position:relative;display:flex;gap:3px;height:12px;margin:14px 0 34px}
 .meter s{flex:1;background:var(--elev);border-radius:3px;transition:background .4s}

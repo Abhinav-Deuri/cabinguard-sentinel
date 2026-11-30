@@ -28,7 +28,8 @@ S.setdefault("frozen", None)
 
 BANNER = {
     "SECURE": ("SECURE", "var(--secure)"),
-    "ALERT": ("CHILD DETECTED — LOCKED", "var(--alert)"),
+    "ALERT": ("CHILD DETECTED", "var(--alert)"),
+    "MONITORING": ("CHILD IN SEAT — TEMP OK", "var(--alert)"),
     "CRITICAL": ("CRITICAL HEAT — COOLING ACTIVE", "var(--critical)"),
     "HYSTERESIS": ("COOLING (HYSTERESIS HOLD)", "var(--critical)"),
     "FAIL-SAFE": ("SENSOR FAULT — FAIL-SAFE COOLING", "var(--failsafe)"),
@@ -42,7 +43,8 @@ ports = list_serial_ports()
 with st.sidebar:
     st.html('<div class="brand"><i>CG</i><div><b>CabinGuard</b><small>Parent companion</small></div></div>')
     src = st.segmented_control("Data source", ["Live Serial", "Viva Demo Simulator"],
-                               default="Viva Demo Simulator", key="src") or "Viva Demo Simulator"
+                               default="Live Serial" if any(p["arduino"] for p in ports) else "Viva Demo Simulator",
+                               key="src") or "Viva Demo Simulator"
     chosen = None
     if src == "Live Serial":
         labels = {p["port"]: f'{p["port"]} — {p["description"] or "unknown"}'
@@ -57,17 +59,26 @@ with st.sidebar:
         hub.configure("sim")
     S["sound"] = st.toggle("Sound", value=True)
 
-with st.expander(f"Detected serial ports ({len(ports)}) — pyserial", expanded=(src == "Live Serial" and not ports)):
-    if ports:
-        df_ports = pd.DataFrame(ports).rename(columns={"port": "Port", "description": "Description",
-                                                       "manufacturer": "Manufacturer", "vid:pid": "VID:PID",
-                                                       "arduino": "Arduino?"})
-        df_ports["Connected"] = df_ports["Port"].eq(chosen) if src == "Live Serial" else False
-        st.dataframe(df_ports, hide_index=True, width="stretch")
-    else:
-        st.warning("pyserial sees no serial ports. Plug in the Arduino Uno via USB, then rerun.")
-    st.caption(f"Baud {BAUD}. Auto-flags Arduino / CH340 / FTDI / CP210x adapters. "
-               "Close the Arduino IDE Serial Monitor first: only one program can hold the port.")
+@st.fragment(run_every="2s")
+def port_panel():
+    """Refreshes on its own so 'Connected' follows the live link, not the page load."""
+    snap = hub.snapshot()
+    ports_now = list_serial_ports()
+    with st.expander(f"Detected serial ports ({len(ports_now)}) — pyserial", expanded=False):
+        if ports_now:
+            df_ports = pd.DataFrame(ports_now).rename(columns={
+                "port": "Port", "description": "Description", "manufacturer": "Manufacturer",
+                "vid:pid": "VID:PID", "arduino": "Arduino?"})
+            live = snap["source"] == "serial" and not snap["lost"]
+            df_ports["Connected"] = df_ports["Port"].eq(snap["port"]) & live
+            st.dataframe(df_ports, hide_index=True, width="stretch")
+        else:
+            st.warning("pyserial sees no serial ports. Plug in the Arduino Uno via USB.")
+        st.caption(f"Baud {BAUD} · link: {snap['status']}. Close the Arduino IDE Serial Monitor first: "
+                   "only one program can hold the port.")
+
+
+port_panel()
 
 
 # ------------------------------------------------------------------ live cards
@@ -109,12 +120,13 @@ def live_top():
   {roll("t", t, 1, "°C")}<div class="sub">{delta}</div>{bc.thermal_meter(t, thr)}</div>
  <div class="card"><div class="top"><span class="ico" style="--c:{occ_c}">S</span><span class="micro">Seat · HC-SR04</span></div>
   {roll("d", r["d"], 1, "cm")}
-  <div class="pills">{chip(occ_txt, True, occ_c)}{chip("LOCKED" if r["lock"] else "UNLOCKED", r["lock"], "var(--alert)")}</div></div>
+  <div class="pills">{chip(occ_txt, True, occ_c)}{chip("CAR LOCKED" if r["lock"] else "CAR UNLOCKED", r["lock"], "var(--failsafe)")}</div></div>
  <div class="card"><div class="top"><span class="ico" style="--c:var(--hum)">H</span><span class="micro">Relative humidity</span></div>
   {roll("h", r["h"], 0, "%")}<div class="sub">Rapid rise = hair-dryer test</div></div>
  <div class="card status" style="--c:{color}"><div class="top"><span class="ico" style="--c:{color}">!</span><span class="micro">System state</span></div>
   <h2>{text}</h2><span class="tag">THR {thr:g}°C · REL {thr - 1:g}°C</span>
-  <div class="sub" style="margin-top:10px">MODE {r["mode"]}{" · MUTED" if r["sil"] else ""}</div></div>
+  <div class="sub" style="margin-top:10px">CAR {"LOCKED" if r["lock"] else "UNLOCKED"} · MODE {r["mode"]}{" · MUTED" if r["sil"] else ""}</div>
+  <div class="sub" style="margin-top:6px">Alarm when seat occupied AND temp ≥ {thr:g}°C</div></div>
 </div>
 <div class="panel"><div class="micro">Actuator telemetry</div><div class="pills" style="margin-top:10px">
    {chip("FAN: " + ("ON" if r["fan"] else "OFF"), r["fan"], "var(--secure)")}
@@ -213,8 +225,9 @@ def acceptance(rows, events, thr):
         ["Detect child in seat", "~25 cm empty, ~6 cm doll",
          f"empty {sum(emp) / len(emp):.1f} cm · seated {sum(occ) / len(occ):.1f} cm" if emp and occ else "—",
          ok(emp and occ and sum(emp) / len(emp) > 20 and sum(occ) / len(occ) < 12)],
-        ["Alert parents", "beeps 10 ± 1 s after lock", "—" if delay is None else f"{delay:.1f} s",
-         ok(delay is not None and 9 <= delay <= 11)],
+        ["No false alarm", "occupied + below threshold = no buzzer",
+         "quiet while monitoring" if any(r["state"] == "MONITORING" and not r["buz"] for r in rows) else "—",
+         ok(any(r["state"] == "MONITORING" and not r["buz"] for r in rows))],
         ["Ventilate if hot", f"fan + window at ≥ {thr:g} °C", "fan on above limit" if crit else "—", ok(crit)],
         ["Hysteresis", "fan holds until < threshold − 1 °C", "hold observed" if hyst else "—", ok(hyst)],
         ["Parental control", "SET / VENT / SILENCE ACK", "ACK received" if ack else "—", ok(ack)],

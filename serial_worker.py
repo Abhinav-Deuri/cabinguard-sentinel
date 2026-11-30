@@ -69,23 +69,19 @@ def parse_packet(line):
 
 
 def derive_state(r, thr):
-    t = r["t"]
-    if t is None:
-        return "FAIL-SAFE"
-    if r["occ"] and r["lock"]:
-        if r["mode"] == "VENT":
-            return "MANUAL VENT"
-        if r["fan"]:
-            return "CRITICAL" if t >= thr else "HYSTERESIS"
-        if r["buz"] or r["sil"]:
-            return "ALERT"
-        return "SECURE"  # occupied + locked, still inside the 10 s grace period
+    """Mirrors firmware: alarm only when seat occupied AND (temp >= threshold, held by hysteresis, or NaN)."""
     if r["mode"] == "VENT":
         return "MANUAL VENT"
-    return "SECURE"
+    if not r["occ"]:
+        return "SECURE"
+    if r["t"] is None:
+        return "FAIL-SAFE"
+    if r["fan"]:
+        return "CRITICAL" if r["t"] >= thr else "HYSTERESIS"
+    return "MONITORING"
 
 
-RANK = {"SECURE": 0, "MANUAL VENT": 1, "HYSTERESIS": 1, "ALERT": 2, "CRITICAL": 3, "FAIL-SAFE": 3}
+RANK = {"SECURE": 0, "MONITORING": 1, "ALERT": 2, "MANUAL VENT": 1, "HYSTERESIS": 1, "CRITICAL": 3, "FAIL-SAFE": 3}
 
 
 class Hub:
